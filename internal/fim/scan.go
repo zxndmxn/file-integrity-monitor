@@ -29,6 +29,10 @@ const (
 // permission. The syscall package does not export O_PATH.
 const oPath = 0x200000
 
+// maxDepth is how many levels below a root are scanned. Every level costs
+// memory for its whole path, so a very deep tree is reported, not followed.
+const maxDepth = 256
+
 // Entry is what was recorded about one path.
 type Entry struct {
 	Path   string // absolute, raw bytes
@@ -77,8 +81,33 @@ func CheckPattern(p string) error {
 	if strings.TrimRight(p, "/") == "" {
 		return errors.New("empty pattern")
 	}
-	_, err := path.Match(strings.TrimRight(p, "/"), "")
+	_, err := path.Match(glob(strings.TrimRight(p, "/")), "")
 	return err
+}
+
+// glob turns the shell's "[!...]" into the "[^...]" that path.Match reads.
+// Without this "!" would be an ordinary member and the pattern would mean the
+// opposite.
+func glob(p string) string {
+	b := []byte(p)
+	inClass := false
+	for i := 0; i < len(b); i++ {
+		switch {
+		case b[i] == '\\':
+			i++
+		case inClass:
+			inClass = b[i] != ']'
+		case b[i] == '[':
+			inClass = true
+			if i+1 < len(b) && b[i+1] == '!' {
+				b[i+1] = '^'
+			}
+			if i+1 < len(b) && b[i+1] == '^' {
+				i++
+			}
+		}
+	}
+	return string(b)
 }
 
 // excluded matches a pattern without "/" against the name at any depth, one
@@ -86,7 +115,7 @@ func CheckPattern(p string) error {
 // below the root.
 func excluded(patterns []string, abs, rel, name string) bool {
 	for _, p := range patterns {
-		p = strings.TrimRight(p, "/")
+		p = glob(strings.TrimRight(p, "/"))
 		subject := name
 		switch {
 		case strings.HasPrefix(p, "/"):
@@ -125,7 +154,7 @@ func Scan(roots []string, opt Options) Result {
 			}
 			continue
 		}
-		s.visit(fd, name, root, "", true)
+		s.visit(fd, name, root, "", 0)
 		syscall.Close(fd)
 	}
 	slices.SortFunc(s.res.Entries, func(a, b Entry) int { return strings.Compare(a.Path, b.Path) })
@@ -156,7 +185,8 @@ func gone(err error) error {
 // visit records name inside the open directory dirfd. Everything is reached
 // through that descriptor, so a parent swapped for a symlink mid-scan cannot
 // lead the scan somewhere else.
-func (s *scanner) visit(dirfd int, name, abs, rel string, isRoot bool) {
+func (s *scanner) visit(dirfd int, name, abs, rel string, depth int) {
+	isRoot := depth == 0
 	if s.seen[abs] || s.isSkipped(dirfd, name) {
 		return
 	}
@@ -186,7 +216,7 @@ func (s *scanner) visit(dirfd int, name, abs, rel string, isRoot bool) {
 		}
 		s.res.Entries = append(s.res.Entries, e)
 	case syscall.S_IFDIR:
-		s.dir(dirfd, name, abs, rel, st)
+		s.dir(dirfd, name, abs, rel, depth, st)
 	case syscall.S_IFREG:
 		s.file(dirfd, name, abs, st)
 	default:
@@ -216,7 +246,7 @@ func entry(p, typ string, st *syscall.Stat_t) Entry {
 	return e
 }
 
-func (s *scanner) dir(dirfd int, name, abs, rel string, st *syscall.Stat_t) {
+func (s *scanner) dir(dirfd int, name, abs, rel string, depth int, st *syscall.Stat_t) {
 	beforeRead(abs)
 	fd, err := syscall.Openat(dirfd, name, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
@@ -235,9 +265,13 @@ func (s *scanner) dir(dirfd int, name, abs, rel string, st *syscall.Stat_t) {
 	if err != nil {
 		s.problem(abs, err)
 	}
+	if depth == maxDepth && len(names) > 0 {
+		s.problem(abs, fmt.Errorf("deeper than %d levels, contents not scanned", maxDepth))
+		return
+	}
 	slices.Sort(names)
 	for _, n := range names {
-		s.visit(fd, n, path.Join(abs, n), path.Join(rel, n), false)
+		s.visit(fd, n, path.Join(abs, n), path.Join(rel, n), depth+1)
 	}
 }
 
@@ -268,19 +302,20 @@ func (s *scanner) file(dirfd int, name, abs string, st *syscall.Stat_t) {
 		return
 	}
 	e = entry(abs, TypeFile, &before)
+	e.Size = before.Size
 
 	beforeHash(abs)
 	h := sha256.New()
-	n, err := io.Copy(h, f) // fixed-size buffer, whatever the file size
-	e.Size = n
+	// Never more than one byte past the size seen at the start, so a file that
+	// keeps growing cannot hold the scan. The buffer is a fixed size.
+	n, err := io.Copy(h, io.LimitReader(f, before.Size+1))
 	if err == nil {
 		err = syscall.Fstat(fd, &after)
 	}
 	switch {
 	case err != nil:
-		e.Size = before.Size
 		s.problem(abs, err)
-	case before.Size != after.Size || before.Mtim != after.Mtim || before.Ctim != after.Ctim:
+	case n != before.Size || before.Size != after.Size || before.Mtim != after.Mtim || before.Ctim != after.Ctim:
 		e.Size = after.Size
 		s.problem(abs, errors.New("changed while being read"))
 	default:

@@ -22,11 +22,14 @@ var version = "dev"
 const usage = `file-integrity-monitor: record what files look like, then show what changed.
 
 Usage:
-  file-integrity-monitor baseline -b FILE [--exclude PATTERN]... PATH...
+  file-integrity-monitor baseline -b FILE [--allow-partial] [--exclude PATTERN]... PATH...
   file-integrity-monitor check -b FILE [--json] [--no-color]
   file-integrity-monitor --version
 
-Flags go before paths. Exit codes: 0 clean, 1 changes found, 2 error.
+Flags go before paths. Put -- before a path that starts with a dash.
+PATTERN is a shell wildcard; [!a] and [^a] both mean "not a".
+A baseline run with errors keeps an existing baseline; --allow-partial replaces it.
+Exit codes: 0 clean, 1 changes found, 2 error.
 `
 
 const (
@@ -98,6 +101,10 @@ func parse(fs *flag.FlagSet, args []string, stderr io.Writer) (code int, ok bool
 		}
 		return exitError, false
 	}
+	// After "--" everything is a path, dash or not.
+	if n := len(args) - fs.NArg(); n > 0 && args[n-1] == "--" {
+		return 0, true
+	}
 	for _, a := range fs.Args() {
 		if len(a) > 1 && a[0] == '-' {
 			return fail(stderr, "flags go before paths: %q", a), false
@@ -123,6 +130,7 @@ func skipSelf(opt *fim.Options, file string) error {
 func baselineCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("baseline", flag.ContinueOnError)
 	file := fs.String("b", "", "write the baseline to `file`")
+	allowPartial := fs.Bool("allow-partial", false, "replace an existing baseline even if some paths could not be read")
 	var exclude list
 	fs.Var(&exclude, "exclude", "leave out paths matching `pattern` (repeatable)")
 	if code, ok := parse(fs, args, stderr); !ok {
@@ -162,6 +170,10 @@ func baselineCmd(args []string, stdout, stderr io.Writer) int {
 	if err := skipSelf(&opt, *file); err != nil {
 		return fail(stderr, "%s: %v", *file, reason(err))
 	}
+	// Say no before scanning, not after.
+	if err := fim.Writable(*file); err != nil {
+		return fail(stderr, "%s: %v", *file, reason(err))
+	}
 	res := fim.Scan(roots, opt)
 	// A root that vanished since the check above must not give an empty baseline.
 	if len(res.Missing) > 0 {
@@ -173,11 +185,16 @@ func baselineCmd(args []string, stdout, stderr io.Writer) int {
 		Entries:    append([]fim.Entry{}, res.Entries...),
 		Unreadable: append([]fim.Problem{}, res.Problems...),
 	}
-	if err := fim.Save(*file, b); err != nil {
-		return fail(stderr, "%s: %v", *file, reason(err))
-	}
 	for _, p := range res.Problems {
 		fmt.Fprintf(stderr, "error: %s: %s\n", show(p.Path), clean(p.Error))
+	}
+	if len(res.Problems) > 0 && !*allowPartial {
+		if _, err := os.Lstat(*file); !errors.Is(err, os.ErrNotExist) {
+			return fail(stderr, "%s: the existing baseline was kept, because %d paths could not be read (--allow-partial replaces it)", *file, len(res.Problems))
+		}
+	}
+	if err := fim.Save(*file, b); err != nil {
+		return fail(stderr, "%s: %v", *file, reason(err))
 	}
 	fmt.Fprintf(stdout, "recorded %d entries (%d special files skipped, %d errors) in %s\n",
 		len(res.Entries), res.Skipped, len(res.Problems), show(*file))

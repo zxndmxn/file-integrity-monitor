@@ -34,25 +34,41 @@ binary.
 It only compares two moments. A file changed and put back between checks, with
 its old modified time, is not seen.
 
-## Build
+## Install
 
-Needs Go 1.26.12 or newer. From a clone:
+Linux, with Go 1.26.12 or newer (Go 1.21 and later download it on demand unless
+`GOTOOLCHAIN=local` is set):
 
 ```
+git clone https://github.com/zxndmxn/file-integrity-monitor
+cd file-integrity-monitor
 CGO_ENABLED=0 go build -trimpath .
+install -Dm755 file-integrity-monitor ~/.local/bin/file-integrity-monitor
+```
+
+With `~/.local/bin` on your `PATH`, run it by name:
+
+```
+file-integrity-monitor --version
+file-integrity-monitor baseline -b ~/site.baseline /srv/site
+file-integrity-monitor check -b ~/site.baseline
 ```
 
 ## Usage
 
 ```
-file-integrity-monitor baseline -b FILE [--exclude PATTERN]... PATH...
+file-integrity-monitor baseline -b FILE [--allow-partial] [--exclude PATTERN]... PATH...
 file-integrity-monitor check -b FILE [--json] [--no-color]
 file-integrity-monitor --version
 ```
 
-Flags go before paths. `check` takes its paths and exclude patterns from the
+Flags go before paths. Put `--` before a path that starts with a dash. `check` takes its paths and exclude patterns from the
 baseline, so both runs look at the same things. Run `baseline` again to accept
 the current state.
+
+If that run cannot read everything and a baseline already exists, the old one is
+kept and the exit status is 2. `--allow-partial` replaces it anyway. With no
+baseline yet, the partial one is written, and the exit status is still 2.
 
 | Exit | Meaning |
 |-----:|---------|
@@ -83,7 +99,8 @@ if it also lists changes. With cron, treat any non-zero status as worth a look.
 
 ## Exclude patterns
 
-`--exclude` can be repeated. Patterns use shell wildcards (`*`, `?`, `[a-z]`);
+`--exclude` can be repeated. Patterns use shell wildcards (`*`, `?`, `[a-z]`,
+and `[!a-z]` or `[^a-z]` for "none of these");
 `*` does not cross a `/`, and there is no `**`. Quote them.
 
 | Pattern | Matches against | Example |
@@ -102,6 +119,13 @@ removed. An unreadable file still has its mode, owner and time compared. If
 something was unreadable when the baseline was made, every check says so until
 you make a new baseline.
 
+Only 256 levels below each `PATH` are scanned. A directory with contents past
+that is reported as an error, so a deeper tree is never clean.
+
+A file is read no further than one byte past the size it had when opened. One
+that keeps growing, or whose reported size is wrong (as under `/proc`), is
+reported as changed while being read.
+
 A `PATH` that no longer exists at `check` is reported as removed (exit 1).
 
 ## The baseline file
@@ -110,7 +134,8 @@ A `PATH` that no longer exists at `check` is reported as removed (exit 1).
   leaves the old one intact.
 - Versioned JSON with a checksum. A damaged, edited-by-accident or unknown
   version file is refused.
-- `baseline` will not overwrite a file that is not a baseline.
+- `baseline` will not overwrite a symlink or a file that is not a baseline.
+- The size limit is 256 MiB, roughly a million entries.
 - The baseline is left out of its own scan.
 - It lists your file names and hashes, so treat it as private.
 
@@ -164,7 +189,8 @@ bytes.
 Names with control characters, direction overrides or bad bytes are printed
 quoted and escaped (`"a\x1b[2J"`), in text, JSON, errors and the baseline
 file. Colour is used only on a terminal; `--no-color`, a non-empty `NO_COLOR`
-or `TERM=dumb` turns it off.
+or `TERM=dumb` turns it off. The colors are made for dark terminals; on a light
+background, use `--no-color` or set `NO_COLOR`.
 
 ## Development
 

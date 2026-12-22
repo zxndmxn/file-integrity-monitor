@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -41,9 +42,9 @@ type envelope struct {
 
 // Save writes the baseline with mode 600. It writes a temporary file beside the
 // target and renames it, so the old baseline survives any failure. It will not
-// replace a file that is not a baseline.
+// replace a symlink or a file that is not a baseline.
 func Save(file string, b *Baseline) (err error) {
-	if err := replaceable(file); err != nil {
+	if err := Writable(file); err != nil {
 		return err
 	}
 	b.Created = time.Now().UTC().Format(time.RFC3339)
@@ -53,6 +54,10 @@ func Save(file string, b *Baseline) (err error) {
 	}
 	data = SafeJSON(data)
 	sum := sha256.Sum256(data)
+	head := fmt.Sprintf("%s\"version\":%d,\"sha256\":\"%x\",\"data\":", prefix, Version, sum)
+	if size := int64(len(head) + len(data) + len("}\n")); size > maxBaseline {
+		return tooLarge(size)
+	}
 
 	dir := filepath.Dir(file)
 	tmp, err := os.CreateTemp(dir, ".baseline-*")
@@ -68,7 +73,7 @@ func Save(file string, b *Baseline) (err error) {
 	if err = tmp.Chmod(0o600); err != nil {
 		return err
 	}
-	if _, err = fmt.Fprintf(tmp, "%s\"version\":%d,\"sha256\":\"%x\",\"data\":%s}\n", prefix, Version, sum, data); err != nil {
+	if _, err = fmt.Fprintf(tmp, "%s%s}\n", head, data); err != nil {
 		return err
 	}
 	if err = tmp.Sync(); err != nil {
@@ -104,7 +109,11 @@ func openRegular(file string) (*os.File, error) {
 	return f, nil
 }
 
-func replaceable(file string) error {
+// Writable reports why Save would refuse this file, if it would.
+func Writable(file string) error {
+	if info, err := os.Lstat(file); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("is a symlink; give the path of the baseline itself")
+	}
 	f, err := openRegular(file)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -127,17 +136,37 @@ func Load(file string) (*Baseline, error) {
 		return nil, err
 	}
 	defer f.Close()
-	raw, err := io.ReadAll(f)
+	corrupt := func(why string) (*Baseline, error) { return nil, fmt.Errorf("corrupt baseline: %s", why) }
+
+	// Look at the header and the size before reading the whole file.
+	head := make([]byte, len(prefix))
+	if _, err := io.ReadFull(f, head); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return corrupt("wrong layout")
+		}
+		return nil, err
+	}
+	if string(head) != prefix {
+		return corrupt("wrong layout")
+	}
+	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
-	corrupt := func(why string) (*Baseline, error) { return nil, fmt.Errorf("corrupt baseline: %s", why) }
+	if info.Size() > maxBaseline {
+		return nil, tooLarge(info.Size())
+	}
+	rest, err := io.ReadAll(io.LimitReader(f, maxBaseline))
+	if err != nil {
+		return nil, err
+	}
+	raw := append(head, rest...)
 
 	var env envelope
 	if err := strict(raw, &env); err != nil {
 		return corrupt("not readable as JSON")
 	}
-	if !bytes.HasSuffix(raw, []byte("}\n")) || !bytes.HasPrefix(raw, []byte(prefix)) || env.Format != formatName {
+	if !bytes.HasSuffix(raw, []byte("}\n")) || env.Format != formatName {
 		return corrupt("wrong layout")
 	}
 	if env.Version != Version {
@@ -160,6 +189,30 @@ func Load(file string) (*Baseline, error) {
 		return corrupt(err.Error())
 	}
 	return &b, nil
+}
+
+func tooLarge(size int64) error {
+	return fmt.Errorf("baseline too large: %d bytes, the limit is %d", size, maxBaseline)
+}
+
+var (
+	modeForm = regexp.MustCompile(`^[0-7]{4}$`)
+	// Not time.Parse: some filesystems hold years with more than four digits.
+	mtimeForm = regexp.MustCompile(`^-?\d{4,}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z$`)
+)
+
+// wellFormed accepts only the shape entry() writes: symlinks have no mode,
+// directories have no mtime.
+func wellFormed(e Entry) bool {
+	mode := e.Mode == ""
+	if e.Type != TypeSymlink {
+		mode = modeForm.MatchString(e.Mode)
+	}
+	mtime := e.MTime == ""
+	if e.Type != TypeDir {
+		mtime = mtimeForm.MatchString(e.MTime)
+	}
+	return mode && mtime
 }
 
 func absClean(p string) bool { return path.IsAbs(p) && path.Clean(p) == p }
@@ -195,6 +248,9 @@ func (b *Baseline) validate() error {
 		if e.SHA256 != "" && (len(e.SHA256) != 64 || strings.Trim(e.SHA256, "0123456789abcdef") != "") {
 			return errors.New("bad hash")
 		}
+		if !wellFormed(e) {
+			return errors.New("bad mode or time")
+		}
 		seen[e.Path] = true
 	}
 	for _, p := range b.Unreadable {
@@ -209,3 +265,7 @@ func (b *Baseline) validate() error {
 func Within(p, dir string) bool {
 	return p == dir || dir == "/" || strings.HasPrefix(p, dir+"/")
 }
+
+// maxBaseline is the largest baseline file written or read, roughly a million
+// entries. Tests lower it.
+var maxBaseline int64 = 256 << 20

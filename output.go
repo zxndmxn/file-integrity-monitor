@@ -81,9 +81,9 @@ func (c cleanWriter) Write(p []byte) (int, error) {
 }
 
 func describe(e fim.Entry) string {
-	s := e.Type
+	s := clean(e.Type)
 	if e.Mode != "" {
-		s += "  " + e.Mode
+		s += "  " + clean(e.Mode)
 	}
 	s += fmt.Sprintf("  %d:%d", e.UID, e.GID)
 	switch e.Type {
@@ -121,13 +121,19 @@ func writeText(w io.Writer, r fim.Report, color bool) {
 			if d.Field == "target" {
 				from, to = show(from), show(to)
 			}
+			// Nothing from the baseline or the disk is printed unescaped.
+			from, to = clean(from), clean(to)
 			if from == "" {
 				from = "(none)"
 			}
 			if to == "" {
 				to = "(none)"
 			}
-			fmt.Fprintf(w, "      %-7s %s %s %s\n", d.Field, paint(color, dim, from), paint(color, cognac, "→"), to)
+			arrow := " " + paint(color, cognac, "→") + " "
+			if d.Field == "sha256" { // two lines, hashes aligned, within 80 columns
+				arrow = "\n            " + paint(color, cognac, "→") + " "
+			}
+			fmt.Fprintf(w, "      %-7s %s%s%s\n", clean(d.Field), paint(color, dim, from), arrow, to)
 		}
 	}
 	section("ERRORS", red, len(r.Errors))
