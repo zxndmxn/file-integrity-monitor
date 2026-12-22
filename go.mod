@@ -1,0 +1,3 @@
+module github.com/zxndmxn/file-integrity-monitor
+
+go 1.26.12
