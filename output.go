@@ -15,10 +15,10 @@ import (
 
 const (
 	reset  = "\x1b[0m"
-	violet = "\x1b[38;5;141m" // the accent
-	green  = "\x1b[38;5;78m"
-	amber  = "\x1b[38;5;214m"
-	red    = "\x1b[38;5;203m"
+	cognac = "\x1b[38;5;173m" // the accent
+	green  = "\x1b[38;5;108m"
+	amber  = "\x1b[38;5;179m"
+	red    = "\x1b[38;5;167m"
 	dim    = "\x1b[38;5;245m"
 )
 
@@ -96,20 +96,20 @@ func describe(e fim.Entry) string {
 }
 
 func writeText(w io.Writer, r fim.Report, color bool) {
-	section := func(title string, n int) {
+	section := func(title, code string, n int) {
 		if n > 0 {
-			fmt.Fprintln(w, paint(color, violet, fmt.Sprintf("%s (%d)", title, n)))
+			fmt.Fprintln(w, paint(color, code, fmt.Sprintf("%s (%d)", title, n)))
 		}
 	}
 	entries := func(title, mark, code string, list []fim.Entry) {
-		section(title, len(list))
+		section(title, code, len(list))
 		for _, e := range list {
 			fmt.Fprintf(w, "  %s %s  %s\n", paint(color, code, mark), show(e.Path), paint(color, dim, describe(e)))
 		}
 	}
 	entries("ADDED", "+", green, r.Added)
 	entries("REMOVED", "-", red, r.Removed)
-	section("CHANGED", len(r.Changed))
+	section("CHANGED", amber, len(r.Changed))
 	for _, c := range r.Changed {
 		name := c.Path
 		if c.PathBase64 != "" {
@@ -127,10 +127,10 @@ func writeText(w io.Writer, r fim.Report, color bool) {
 			if to == "" {
 				to = "(none)"
 			}
-			fmt.Fprintf(w, "      %-7s %s %s %s\n", d.Field, paint(color, dim, from), paint(color, violet, "→"), to)
+			fmt.Fprintf(w, "      %-7s %s %s %s\n", d.Field, paint(color, dim, from), paint(color, cognac, "→"), to)
 		}
 	}
-	section("ERRORS", len(r.Errors))
+	section("ERRORS", red, len(r.Errors))
 	for _, p := range r.Errors {
 		fmt.Fprintf(w, "  %s %s: %s\n", paint(color, red, "!"), show(p.Path), clean(p.Error))
 	}
@@ -141,7 +141,7 @@ func writeText(w io.Writer, r fim.Report, color bool) {
 	if r.Status == fim.Clean {
 		summary = "clean: " + summary
 	}
-	fmt.Fprintln(w, paint(color, violet, summary))
+	fmt.Fprintln(w, paint(color, cognac, summary))
 }
 
 func decode(s string) string {

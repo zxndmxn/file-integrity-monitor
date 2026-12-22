@@ -196,8 +196,8 @@ func TestColor(t *testing.T) {
 		t.Error("colour when piped")
 	}
 	isTTY = func(io.Writer) bool { return true }
-	if _, out, _ := cli(t, "check", "-b", base); !strings.Contains(out, violet+"CHANGED (1)") || !strings.Contains(out, "38;5;141m") {
-		t.Errorf("no violet accent: %q", out)
+	if _, out, _ := cli(t, "check", "-b", base); !strings.Contains(out, amber+"CHANGED (1)") || !strings.Contains(out, cognac) {
+		t.Errorf("wrong palette: %q", out)
 	}
 	if colored("--json") || colored("--no-color") {
 		t.Error("colour with --json or --no-color")
