@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zxndmxn/file-integrity-monitor/internal/fim"
 )
@@ -146,5 +148,40 @@ func TestReadmeShowsEveryUsageLine(t *testing.T) {
 		if !strings.Contains(string(readme), want) {
 			t.Errorf("README does not mention %q", want)
 		}
+	}
+}
+
+// The times differ on every run, so they are left out of the comparison.
+func TestReadmeExampleMatchesRealOutput(t *testing.T) {
+	root, base := t.TempDir(), filepath.Join(t.TempDir(), "site.baseline")
+	index := filepath.Join(root, "index.html")
+	write(t, index, "<h1>hello</h1>\n")
+	write(t, filepath.Join(root, "style.css"), "body{}\n")
+	cli(t, "baseline", "-b", base, root)
+	write(t, index, "<h1>HELLO</h1>\n")
+	if err := os.Chmod(index, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(index, time.Unix(1, 0), time.Unix(1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "style.css")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "upload.php"), "<?php ?>\n")
+	_, out, _ := cli(t, "check", "-b", base)
+
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, shown, _ := strings.Cut(string(readme), "check -b site.baseline\n")
+	shown, _, _ = strings.Cut(shown, "```")
+	same := func(s string) string {
+		s = regexp.MustCompile(`mtime .*`).ReplaceAllString(s, "mtime")
+		return regexp.MustCompile(`  \d+:\d+  `).ReplaceAllString(s, "  1000:1000  ")
+	}
+	if got := same(strings.ReplaceAll(out, root, "/srv/site")); got != same(shown) {
+		t.Errorf("README:\n%s\nreal:\n%s", shown, got)
 	}
 }

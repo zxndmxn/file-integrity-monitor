@@ -10,9 +10,10 @@ REMOVED (1)
   - /srv/site/style.css  file  0644  1000:1000  7 bytes
 CHANGED (1)
   ~ /srv/site/index.html
-      sha256  186ea20da38447cf0c59fa62a9dfaea3bdcca431517b83d3a9c00ebc2044e95a → 2e5dec02dba44fc28f15a35b7c9db281c0776e30c59247cb6e791a2ea930622d
+      sha256  186ea20da38447cf0c59fa62a9dfaea3bdcca431517b83d3a9c00ebc2044e95a
+            → 2e5dec02dba44fc28f15a35b7c9db281c0776e30c59247cb6e791a2ea930622d
       mode    0644 → 0600
-      mtime   2026-12-22T06:02:37.857256441Z → 2026-12-22T06:02:38.867275321Z
+      mtime   2026-12-22T10:21:28.860984084Z → 2026-12-22T10:21:29.869002803Z
 1 added, 1 removed, 1 changed, 0 errors
 ```
 
