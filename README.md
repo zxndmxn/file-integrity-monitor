@@ -1,5 +1,13 @@
 # file-integrity-monitor
 
+**Snapshot your files. Later, see exactly what moved.**
+
+<img src="docs/hero.svg" width="480" alt="Before and after: one file added, one removed, one changed">
+
+One Linux binary, standard library only, no network and no telemetry.
+
+## Try it
+
 ```
 $ file-integrity-monitor baseline -b site.baseline /srv/site
 recorded 3 entries (0 special files skipped, 0 errors) in site.baseline
@@ -17,11 +25,26 @@ CHANGED (1)
 1 added, 1 removed, 1 changed, 0 errors
 ```
 
-By [zxndmxn](https://github.com/zxndmxn) · [kamas.dev](https://kamas.dev)
+## Install
 
-Records what files look like, then shows what changed. A single Linux binary,
-standard library only, no network use and no telemetry. Use it only on systems
-you own or are authorized to test.
+Linux, Go 1.26.12+:
+
+```
+git clone https://github.com/zxndmxn/file-integrity-monitor
+cd file-integrity-monitor
+CGO_ENABLED=0 go build -trimpath .
+install -Dm755 file-integrity-monitor ~/.local/bin/file-integrity-monitor
+```
+
+## Use
+
+```
+file-integrity-monitor baseline -b FILE [--allow-partial] [--exclude PATTERN]... PATH...
+file-integrity-monitor check -b FILE [--json] [--no-color]
+file-integrity-monitor --version
+```
+
+Exit `0` clean, `1` changes, `2` error. A check that could not see everything is never clean.
 
 ## What it cannot do
 
@@ -35,33 +58,8 @@ binary.
 It only compares two moments. A file changed and put back between checks, with
 its old modified time, is not seen.
 
-## Install
-
-Linux, with Go 1.26.12 or newer (Go 1.21 and later download it on demand unless
-`GOTOOLCHAIN=local` is set):
-
-```
-git clone https://github.com/zxndmxn/file-integrity-monitor
-cd file-integrity-monitor
-CGO_ENABLED=0 go build -trimpath .
-install -Dm755 file-integrity-monitor ~/.local/bin/file-integrity-monitor
-```
-
-With `~/.local/bin` on your `PATH`, run it by name:
-
-```
-file-integrity-monitor --version
-file-integrity-monitor baseline -b ~/site.baseline /srv/site
-file-integrity-monitor check -b ~/site.baseline
-```
-
-## Usage
-
-```
-file-integrity-monitor baseline -b FILE [--allow-partial] [--exclude PATTERN]... PATH...
-file-integrity-monitor check -b FILE [--json] [--no-color]
-file-integrity-monitor --version
-```
+<details>
+<summary><b>Usage rules and exit codes</b></summary>
 
 Flags go before paths. Put `--` before a path that starts with a dash. `check` takes its paths and exclude patterns from the
 baseline, so both runs look at the same things. Run `baseline` again to accept
@@ -80,7 +78,10 @@ baseline yet, the partial one is written, and the exit status is still 2.
 Exit 2 wins over 1: a check that could not see everything is never clean, even
 if it also lists changes. With cron, treat any non-zero status as worth a look.
 
-## What is recorded
+</details>
+
+<details>
+<summary><b>What is recorded</b></summary>
 
 | Type | Recorded |
 |------|----------|
@@ -98,7 +99,10 @@ if it also lists changes. With cron, treat any non-zero status as worth a look.
 - Files are read in small pieces, so size does not affect memory use. One entry
   per file is held in memory.
 
-## Exclude patterns
+</details>
+
+<details>
+<summary><b>Exclude patterns</b></summary>
 
 `--exclude` can be repeated. Patterns use shell wildcards (`*`, `?`, `[a-z]`,
 and `[!a-z]` or `[^a-z]` for "none of these");
@@ -112,7 +116,10 @@ and `[!a-z]` or `[^a-z]` for "none of these");
 
 Excluding a directory excludes everything in it. A trailing `/` is ignored.
 
-## Errors
+</details>
+
+<details>
+<summary><b>Errors and the baseline file</b></summary>
 
 A file or directory that cannot be read, vanishes, is replaced or changes while
 being read is listed under `ERRORS`. What could not be seen is not reported as
@@ -129,7 +136,7 @@ reported as changed while being read.
 
 A `PATH` that no longer exists at `check` is reported as removed (exit 1).
 
-## The baseline file
+### The baseline file
 
 - Mode 600, written to a temporary file and renamed into place, so a failed run
   leaves the old one intact.
@@ -140,7 +147,10 @@ A `PATH` that no longer exists at `check` is reported as removed (exit 1).
 - The baseline is left out of its own scan.
 - It lists your file names and hashes, so treat it as private.
 
-## JSON
+</details>
+
+<details>
+<summary><b>JSON output and terminal safety</b></summary>
 
 `check --json` prints one object. Every key is always present except the
 `_base64` ones, lists are never `null`, and each list is sorted by path.
@@ -185,7 +195,7 @@ Linux file names need not be valid UTF-8. For one that is not, `path` shows a
 replacement character and `path_base64` (or `target_base64`) holds the exact
 bytes.
 
-## Terminal safety
+### Terminal safety
 
 Names with control characters, direction overrides or bad bytes are printed
 quoted and escaped (`"a\x1b[2J"`), in text, JSON, errors and the baseline
@@ -193,10 +203,21 @@ file. Colour is used only on a terminal; `--no-color`, a non-empty `NO_COLOR`
 or `TERM=dumb` turns it off. The colors are made for dark terminals; on a light
 background, use `--no-color` or set `NO_COLOR`.
 
-## Development
+</details>
+
+<details>
+<summary><b>Build and test</b></summary>
 
 ```
 go test ./...
 go test -race ./...
 go vet ./...
 ```
+
+</details>
+
+---
+
+Use it only on systems you own or are authorized to test.
+
+By [zxndmxn](https://github.com/zxndmxn) · [kamas.dev](https://kamas.dev) · [MIT](LICENSE)
